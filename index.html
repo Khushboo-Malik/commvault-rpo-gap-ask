@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RPO Gap + Ask: a concept for Commvault</title>
+<style>
+  :root{--ink:#1b2130;--muted:#5f687a;--line:#e3e6ed;--bg:#f6f7fa;--accent:#5b3cc4;--bad:#d64545;--warn:#e09b10;--ok:#2a9d5c}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+  header{background:#fff;border-bottom:1px solid var(--line);padding:18px 24px}
+  .tag{display:inline-block;font-size:12px;background:#fff4d6;color:#7a5600;border:1px solid #f0d58a;border-radius:999px;padding:2px 10px;margin-bottom:6px}
+  h1{margin:0 0 4px;font-size:22px}
+  .note{color:var(--muted);font-size:14px;max-width:840px;line-height:1.5;margin:6px 0 0}
+  main{max-width:1150px;margin:0 auto;padding:20px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+  .ask{display:flex;gap:8px;flex-wrap:wrap}
+  .ask input{flex:1;min-width:240px;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:14px}
+  button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .chip{background:#f1edff;color:var(--accent);border:1px solid #ddd3ff;border-radius:999px;font-size:12px;padding:4px 10px;cursor:pointer}
+  .plan{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:#f7f7fb;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:10px;white-space:pre-wrap}
+  .ans{margin-top:10px;font-size:14px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--muted);font-size:12px}
+  .pill{border-radius:999px;font-size:11px;padding:2px 8px;color:#fff;white-space:nowrap}
+  .why{font-size:12px;color:var(--muted)}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
+  @media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}}
+  .kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
+  .kpi .n{font-size:22px;font-weight:700}.kpi .l{font-size:12px;color:var(--muted)}
+  .scroll{overflow-x:auto}
+  footer{color:var(--muted);font-size:12px;text-align:center;padding:10px 24px 24px}
+</style>
+</head>
+<body>
+<header>
+  <div class="tag">Unofficial concept by Khushboo Malik · sample job data</div>
+  <h1>RPO Gap + Ask</h1>
+  <p class="note">I was going through how Commvault reports backup job status, and wanted to try the question an on-call admin actually asks at 9 am: "what is outside its RPO right now, and why?". So I built a quick prototype that compares each workload's last good recovery point with its RPO, explains the failure codes in plain words, and lets you ask in English. The answer always shows the filter it ran, so nobody has to trust a black box. Sample data only.</p>
+</header>
+<main>
+  <div class="kpis">
+    <div class="kpi"><div class="n" id="k1"></div><div class="l">workloads protected</div></div>
+    <div class="kpi"><div class="n" id="k2" style="color:var(--bad)"></div><div class="l">outside RPO now</div></div>
+    <div class="kpi"><div class="n" id="k3" style="color:var(--warn)"></div><div class="l">will breach in &lt; 4h</div></div>
+    <div class="kpi"><div class="n" id="k4"></div><div class="l">worst gap</div></div>
+  </div>
+  <div class="card">
+    <div class="ask"><input id="q" placeholder="Ask: which SQL databases are outside RPO?"><button id="go">Ask</button></div>
+    <div class="chips" id="chips"></div>
+    <div class="plan" id="plan">Filter will show here</div>
+    <div class="ans" id="ans"></div>
+  </div>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Workload</th><th>Type</th><th>Site</th><th>RPO</th><th>Last good point</th><th>Gap</th><th>Status</th><th>Last failure, in plain words</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p class="why"><b>How it works:</b> gap = now − last successful recovery point. Status: <b>breached</b> if gap &gt; RPO, <b>at risk</b> if it will cross RPO within 4h and the next job is not scheduled before that, else <b>ok</b>. The "Ask" box maps the sentence to a filter (type, site, status, time window) with simple rules; in production an LLM would fill the same filter schema through function calling, and the UI would still show the filter before the answer.</p>
+  </div>
+</main>
+<footer>Not affiliated with Commvault. Workloads, codes and times are invented. Built by Khushboo Malik · github.com/Khushboo-Malik</footer>
+<script>
+const NOW=new Date("2026-11-27T09:00:00");
+const H=36e5;
+const CODES={
+ "VSS_TIMEOUT":"Windows snapshot (VSS) timed out on the guest. Usually a busy disk or a stuck VSS writer; restart the writer or move the job window.",
+ "MEDIA_FULL":"Target storage pool ran out of space, so the job could not write. Prune aged data or extend the library.",
+ "AUTH_EXPIRED":"The saved credential for this instance expired. Update it in the instance properties.",
+ "NETWORK_RESET":"Connection to the media agent dropped mid-transfer. The job will retry; check if it keeps happening at the same time.",
+ "LOG_CHAIN_BROKEN":"A transaction-log backup was missed, so the log chain is broken. The next full or diff backup will fix it.",
+ "API_THROTTLED":"The SaaS API rate-limited the backup. It slows down and retries, but large mailboxes can fall behind."
+};
+// lastGoodH = hours ago; nextH = hours until next scheduled job
+const W=[
+ {n:"prod-sql-01 / ORDERS",t:"SQL",s:"Mumbai",rpo:1,last:3.5,next:0.2,code:"LOG_CHAIN_BROKEN"},
+ {n:"prod-sql-02 / PAYMENTS",t:"SQL",s:"Mumbai",rpo:1,last:0.4,next:0.6,code:null},
+ {n:"hr-sql / PAYROLL",t:"SQL",s:"Pune",rpo:24,last:30,next:15,code:"AUTH_EXPIRED"},
+ {n:"vm-web-07",t:"VM",s:"Pune",rpo:24,last:21.5,next:6,code:null},
+ {n:"vm-erp-app",t:"VM",s:"Mumbai",rpo:12,last:16,next:2,code:"VSS_TIMEOUT"},
+ {n:"vm-build-agent-3",t:"VM",s:"Bangalore",rpo:24,last:9,next:15,code:null},
+ {n:"fs-shared / finance",t:"File",s:"Bangalore",rpo:12,last:11,next:5,code:"NETWORK_RESET"},
+ {n:"fs-shared / design",t:"File",s:"Bangalore",rpo:24,last:52,next:1,code:"MEDIA_FULL"},
+ {n:"M365 / Exchange (2,140 mailboxes)",t:"SaaS",s:"Cloud",rpo:12,last:14,next:1,code:"API_THROTTLED"},
+ {n:"M365 / OneDrive",t:"SaaS",s:"Cloud",rpo:24,last:6,next:18,code:null},
+ {n:"k8s / payments-ns",t:"Kubernetes",s:"Mumbai",rpo:4,last:2,next:2,code:null},
+ {n:"oracle-core / LEDGER",t:"Oracle",s:"Mumbai",rpo:4,last:3.2,next:5,code:null},
+];
+W.forEach(w=>{w.gap=w.last; w.status=w.gap>w.rpo?"breached":((w.rpo-w.gap)<4 && w.next>(w.rpo-w.gap))?"at risk":"ok"});
+const COL={breached:"var(--bad)","at risk":"var(--warn)",ok:"var(--ok)"};
+const $=id=>document.getElementById(id);
+const fmtH=h=>h<1?Math.round(h*60)+"m":h<48?h.toFixed(1)+"h":(h/24).toFixed(1)+"d";
+const ago=h=>new Date(NOW-h*H).toLocaleString("en-IN",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+function rows(list){
+  $("rows").innerHTML=list.map(w=>`<tr><td><b>${w.n}</b></td><td>${w.t}</td><td>${w.s}</td><td>${w.rpo}h</td><td>${ago(w.last)}</td><td>${fmtH(w.gap)}</td><td><span class="pill" style="background:${COL[w.status]}">${w.status}</span></td><td class="why">${w.code?`<b>${w.code}</b>: ${CODES[w.code]}`:"–"}</td></tr>`).join("");
+}
+function parse(q){
+  q=q.toLowerCase(); const f={};
+  const types={sql:"SQL",database:"SQL",db:"SQL",vm:"VM","virtual machine":"VM",file:"File",share:"File",m365:"SaaS",exchange:"SaaS",mailbox:"SaaS",saas:"SaaS",k8s:"Kubernetes",kubernetes:"Kubernetes",oracle:"Oracle"};
+  for(const k in types) if(q.includes(k)){f.type=types[k];break}
+  for(const s of ["mumbai","pune","bangalore","cloud"]) if(q.includes(s)) f.site=s[0].toUpperCase()+s.slice(1);
+  if(/outside|breach|missed|violat/.test(q)) f.status=["breached"];
+  if(/risk|about to|soon|next few hours/.test(q)) f.status=(f.status||[]).concat("at risk");
+  if(/fail|error|why/.test(q)) f.hasFailure=true;
+  const m=q.match(/(\d+)\s*(h|hour)/); if(m) f.gapOverH=+m[1];
+  return f;
+}
+function ask(q){
+  const f=parse(q);
+  const list=W.filter(w=>(!f.type||w.t===f.type)&&(!f.site||w.s===f.site)&&(!f.status||f.status.includes(w.status))&&(!f.hasFailure||w.code)&&(!f.gapOverH||w.gap>f.gapOverH)).sort((a,b)=>(b.gap/b.rpo)-(a.gap/a.rpo));
+  $("plan").textContent="filter = "+JSON.stringify(f)+"\nsort  = gap / RPO, worst first";
+  $("ans").innerHTML=list.length?`<b>${list.length} match${list.length>1?"es":""}.</b> Worst: <b>${list[0].n}</b>, ${fmtH(list[0].gap)} since last good point vs ${list[0].rpo}h RPO${list[0].code?`, last failure ${list[0].code}.`:"."}`:"Nothing matches. Everything in that slice is inside its RPO.";
+  rows(list.length?list:W);
+}
+const EX=["Which SQL databases are outside RPO?","What is at risk in the next few hours?","Why did Mumbai backups fail?","Anything with a gap over 24 hours?"];
+$("chips").innerHTML=EX.map(e=>`<span class="chip">${e}</span>`).join("");
+document.querySelectorAll(".chip").forEach(c=>c.onclick=()=>{$("q").value=c.textContent;ask(c.textContent)});
+$("go").onclick=()=>ask($("q").value);$("q").onkeydown=e=>{if(e.key==="Enter")ask($("q").value)};
+$("k1").textContent=W.length;$("k2").textContent=W.filter(w=>w.status==="breached").length;$("k3").textContent=W.filter(w=>w.status==="at risk").length;
+const worst=[...W].sort((a,b)=>(b.gap/b.rpo)-(a.gap/a.rpo))[0];$("k4").textContent=fmtH(worst.gap)+" / "+worst.rpo+"h";
+rows([...W].sort((a,b)=>(b.gap/b.rpo)-(a.gap/a.rpo)));
+</script>
+</body>
+</html>
